@@ -8,9 +8,9 @@ export type CheckResult =
   | { status: 'expired' }
   | { status: 'checked'; matches: WishItem[]; notified: boolean };
 
-export function markSeen(_raw: any) {}
+export function markSeen(_raw: any, _puuid?: string | null) {}
 export function onSignedIn() {}
-export function onSignedOut() {}
+export function onSignedOut(_puuid?: string | null) {}
 
 export async function alertsEnabled() {
   return false;

@@ -2,9 +2,11 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AccessoryOffer, Bundle, Item, Penalty, Store } from '@/lib/store';
+import { useStore } from '@/lib/store-context';
 import { colors, fonts, KC_ICON, RAD_ICON, VP_ICON } from '@/lib/theme';
 import { useWishlist } from '@/lib/wishlist';
 
@@ -32,7 +34,10 @@ export function StoreView({ store, refreshing, onRefresh }: { store: Store; refr
           </Text>
           {WEB && <RefreshButton refreshing={refreshing} onPress={onRefresh} />}
         </View>
-        <Caption text="until your offers reset" />
+        <View style={styles.captionRow}>
+          <Caption text="until your offers reset" />
+          <AccountPill />
+        </View>
       </Header>
 
       <View style={styles.body}>
@@ -268,6 +273,63 @@ function AccessoryCard({ item }: { item: AccessoryOffer }) {
   );
 }
 
+function AccountPill() {
+  const { riotId, accounts, activePuuid, switchAccount, addAccount } = useStore();
+  const [open, setOpen] = useState(false);
+  if (!riotId && accounts.length === 0) return null;
+
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} style={({ pressed }) => [styles.accountPill, pressed && { opacity: 0.8 }]}>
+        <Text style={styles.accountPillText} numberOfLines={1}>
+          {riotId ?? 'Account'}
+        </Text>
+        <Ionicons name="chevron-down" size={12} color={colors.muted} />
+      </Pressable>
+
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setOpen(false)}>
+          <Pressable style={styles.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={styles.modalTitle}>ACCOUNTS</Text>
+            <View style={styles.modalList}>
+              {accounts.map(acc => {
+                const active = acc.puuid === activePuuid;
+                return (
+                  <Pressable
+                    key={acc.puuid}
+                    onPress={() => {
+                      setOpen(false);
+                      switchAccount(acc.puuid);
+                    }}
+                    style={[styles.modalRow, active && styles.modalRowActive]}
+                  >
+                    <Ionicons
+                      name={active ? 'checkmark-circle' : 'person-circle-outline'}
+                      size={18}
+                      color={active ? colors.red : colors.muted}
+                    />
+                    <Text style={[styles.modalRowText, active && styles.modalRowTextActive]} numberOfLines={1}>
+                      {acc.riotId ?? 'Riot Account'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Button
+              label="Add account"
+              variant="ghost"
+              onPress={() => {
+                setOpen(false);
+                addAccount();
+              }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
+  );
+}
+
 const penaltyTimer = (sec: number) => (sec >= 86400 ? short(sec) : clock(sec));
 
 function PenaltyBanner({ penalty }: { penalty: Penalty }) {
@@ -381,4 +443,26 @@ const styles = StyleSheet.create({
   penaltyTimerPill: { backgroundColor: colors.red + '1F', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
   penaltyTimer: { fontFamily: fonts.bodyBold, color: colors.red, fontSize: 12, fontVariant: ['tabular-nums'] },
   penaltyDetail: { fontFamily: fonts.body, color: colors.muted, fontSize: 12, lineHeight: 17 },
+
+  captionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 2 },
+  accountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    maxWidth: 180,
+  },
+  accountPillText: { fontFamily: fonts.bodyMedium, color: colors.text, fontSize: 12 },
+
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 24 },
+  modalCard: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 12, maxWidth: 400, width: '100%', alignSelf: 'center' },
+  modalTitle: { fontFamily: fonts.displayMedium, color: colors.text, fontSize: 16, letterSpacing: 1.5 },
+  modalList: { gap: 8 },
+  modalRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.bg, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
+  modalRowActive: { borderWidth: 1, borderColor: colors.red + '55' },
+  modalRowText: { flex: 1, fontFamily: fonts.bodyMedium, color: colors.muted, fontSize: 13 },
+  modalRowTextActive: { color: colors.text, fontFamily: fonts.bodyBold },
 });

@@ -5,6 +5,7 @@ import * as BackgroundTask from 'expo-background-task';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 
+import { getActivePuuid } from './accounts';
 import { silentAuth } from './auth';
 import Storage from './kv';
 import { fetchStorefront, openSession } from './riot';
@@ -47,6 +48,7 @@ export type CheckResult =
   | { status: 'checked'; matches: WishItem[]; notified: boolean };
 
 const resetsAt = (raw: any) => Date.now() + raw.SkinsPanelLayout.SingleItemOffersRemainingDurationInSeconds * 1000;
+const scopedKey = (name: string, puuid?: string | null) => (puuid ? `${name}:${puuid}` : name);
 
 /** One key per store rotation + set of matches, so each find is announced once. */
 function alertKey(raw: any, matches: WishItem[]) {
@@ -62,10 +64,10 @@ function matchesIn(raw: any) {
  * Called when the app shows the store: you've seen this rotation, so the
  * background check waits for the next reset and won't re-announce matches.
  */
-export function markSeen(raw: any) {
-  Storage.setItemSync('nextReset', String(resetsAt(raw)));
+export function markSeen(raw: any, puuid: string | null = getActivePuuid()) {
+  Storage.setItemSync(scopedKey('nextReset', puuid), String(resetsAt(raw)));
   const matches = matchesIn(raw);
-  if (matches.length) Storage.setItemSync('lastAlert', alertKey(raw, matches));
+  if (matches.length) Storage.setItemSync(scopedKey('lastAlert', puuid), alertKey(raw, matches));
 }
 
 async function notify(title: string, body: string) {
@@ -78,39 +80,42 @@ async function notify(title: string, body: string) {
 /** force: skip the "store hasn't reset yet" wait and re-announce matches (Check now button). */
 export async function checkWishlist({ force = false } = {}): Promise<CheckResult> {
   if (Storage.getItemSync('signedOut') === '1') return { status: 'signedOut' };
-  const nextReset = Number(Storage.getItemSync('nextReset') ?? 0);
+  const puuid = getActivePuuid();
+  const nextReset = Number(Storage.getItemSync(scopedKey('nextReset', puuid)) ?? 0);
   if (!force && Date.now() < nextReset) return { status: 'waiting', resetsAt: nextReset };
 
-  const tokens = await silentAuth();
+  const tokens = await silentAuth(puuid);
   if (!tokens) {
-    if (Storage.getItemSync('expiredAlert') !== '1') {
-      Storage.setItemSync('expiredAlert', '1');
+    const expKey = scopedKey('expiredAlert', puuid);
+    if (Storage.getItemSync(expKey) !== '1') {
+      Storage.setItemSync(expKey, '1');
       await notify('Riot session expired', 'Open the app and sign in again to keep wishlist alerts working.');
     }
     return { status: 'expired' };
   }
-  Storage.removeItemSync('expiredAlert');
+  Storage.removeItemSync(scopedKey('expiredAlert', puuid));
 
   const raw = await fetchStorefront(await openSession(tokens));
-  Storage.setItemSync('nextReset', String(resetsAt(raw)));
+  Storage.setItemSync(scopedKey('nextReset', puuid), String(resetsAt(raw)));
   const matches = matchesIn(raw);
   if (!matches.length) return { status: 'checked', matches, notified: false };
 
   const key = alertKey(raw, matches);
-  if (!force && Storage.getItemSync('lastAlert') === key) return { status: 'checked', matches, notified: false };
+  const lastKey = scopedKey('lastAlert', puuid);
+  if (!force && Storage.getItemSync(lastKey) === key) return { status: 'checked', matches, notified: false };
 
   await notify(
     matches.length === 1 ? `${matches[0].name} is in your store` : `${matches.length} wishlist skins are in your store`,
     matches.map(m => m.name).join(', '),
   );
-  Storage.setItemSync('lastAlert', key);
+  Storage.setItemSync(lastKey, key);
   return { status: 'checked', matches, notified: true };
 }
 
 /** Signed out on purpose: stay quiet in the background and forget this account's alert state. */
-export function onSignedOut() {
-  Storage.setItemSync('signedOut', '1');
-  for (const key of ['nextReset', 'lastAlert', 'expiredAlert']) Storage.removeItemSync(key);
+export function onSignedOut(puuid?: string | null) {
+  if (!puuid) Storage.setItemSync('signedOut', '1');
+  for (const key of ['nextReset', 'lastAlert', 'expiredAlert']) Storage.removeItemSync(scopedKey(key, puuid));
 }
 
 export function onSignedIn() {
