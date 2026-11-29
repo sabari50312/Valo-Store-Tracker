@@ -65,7 +65,7 @@ function parseExpiry(raw: unknown): number | null {
 
 function parsePenalties(raw: any): Penalty[] {
   const now = Date.now();
-  const list: Penalty[] = [];
+  const byKey = new Map<string, Penalty>();
   for (const [i, p] of (raw?.Penalties ?? []).entries()) {
     const expiresAt = parseExpiry(p?.Expiry);
     if (expiresAt !== null && expiresAt <= now) continue;
@@ -77,9 +77,18 @@ function parsePenalties(raw: any): Penalty[] {
       : [];
     const reason = typeof p?.Reason === 'string' && p.Reason ? formatLabel(p.Reason) : null;
 
-    list.push({ id: String(p?.ID ?? `${kind}-${i}`), kind, queues, expiresAt, reason });
+    // Riot often returns separate penalty entries per queue/infraction with the same kind & expiry.
+    const key = `${kind}:${expiresAt !== null ? Math.round(expiresAt / 1000) : 'perm'}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      for (const q of queues) if (!existing.queues.includes(q)) existing.queues.push(q);
+      if (reason && existing.reason && !existing.reason.includes(reason)) existing.reason += `, ${reason}`;
+      else existing.reason ??= reason;
+    } else {
+      byKey.set(key, { id: String(p?.ID ?? `${kind}-${i}`), kind, queues, expiresAt, reason });
+    }
   }
-  return list.sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+  return Array.from(byKey.values()).sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
 }
 
 /** Skin level ids currently on offer (daily + night market). Used by alerts too. */
