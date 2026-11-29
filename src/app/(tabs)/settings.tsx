@@ -1,27 +1,28 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { ReactNode } from 'react';
-import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Header } from '@/components/ui';
+import { SavedAccount } from '@/lib/accounts';
 import { useStore } from '@/lib/store-context';
 import { colors, fonts } from '@/lib/theme';
 
 const WEB = Platform.OS === 'web';
 
 export default function SettingsScreen() {
-  const { riotId, openLogin, signOut } = useStore();
-  const signedIn = riotId != null;
+  const { accounts, activePuuid, openLogin, addAccount, switchAccount, signOut } = useStore();
 
-  const confirmSignOut = () => {
+  const confirmRemove = (acc: SavedAccount) => {
+    const label = acc.riotId ?? 'this account';
     // react-native-web's Alert is a no-op, so the browser uses its own dialog.
     if (WEB) {
-      if (window.confirm('Sign out? Your wishlist stays in this browser.')) signOut();
+      if (window.confirm(`Remove ${label}? Your wishlist stays in this browser.`)) signOut(acc.puuid);
       return;
     }
-    Alert.alert('Sign out?', 'Wishlist alerts pause until you sign in again. Your wishlist stays on this phone.', [
+    Alert.alert(`Remove ${label}?`, 'Your wishlist stays on this phone.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => signOut() },
+      { text: 'Remove', style: 'destructive', onPress: () => signOut(acc.puuid) },
     ]);
   };
 
@@ -29,12 +30,42 @@ export default function SettingsScreen() {
     <ScrollView style={styles.flex} contentContainerStyle={styles.scroll}>
       <Header title="Settings" />
       <View style={styles.body}>
-        <Card title="Account">
-          <Text style={styles.text}>{signedIn ? `Signed in as ${riotId}` : 'Not signed in'}</Text>
-          {signedIn ? (
-            <Button label="Sign out" variant="ghost" onPress={confirmSignOut} />
+        <Card title="Accounts">
+          {accounts.length === 0 ? (
+            <>
+              <Text style={styles.text}>Not signed in</Text>
+              <Button label="Sign in with Riot" onPress={openLogin} />
+            </>
           ) : (
-            <Button label="Sign in with Riot" onPress={openLogin} />
+            <>
+              <View style={styles.accountList}>
+                {accounts.map(acc => {
+                  const active = acc.puuid === activePuuid;
+                  return (
+                    <View key={acc.puuid} style={[styles.accountRow, active && styles.accountRowActive]}>
+                      <Pressable onPress={() => switchAccount(acc.puuid)} style={styles.accountTap}>
+                        <Ionicons
+                          name={active ? 'checkmark-circle' : 'person-circle-outline'}
+                          size={20}
+                          color={active ? colors.red : colors.muted}
+                        />
+                        <Text style={[styles.accountName, active && styles.accountNameActive]} numberOfLines={1}>
+                          {acc.riotId ?? 'Riot Account'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => confirmRemove(acc)}
+                        hitSlop={10}
+                        accessibilityLabel={`Remove ${acc.riotId ?? 'account'}`}
+                      >
+                        <Ionicons name="trash-outline" size={18} color={colors.muted} />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+              <Button label="Add account" variant="ghost" onPress={addAccount} />
+            </>
           )}
         </Card>
 
@@ -87,4 +118,19 @@ const styles = StyleSheet.create({
   line: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   text: { fontFamily: fonts.body, color: colors.text, fontSize: 13, lineHeight: 19 },
   muted: { fontFamily: fonts.body, color: colors.muted, fontSize: 12, lineHeight: 18 },
+  accountList: { gap: 8 },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: colors.bg,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  accountRowActive: { borderWidth: 1, borderColor: colors.red + '55' },
+  accountTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  accountName: { flex: 1, fontFamily: fonts.bodyMedium, color: colors.muted, fontSize: 13 },
+  accountNameActive: { color: colors.text, fontFamily: fonts.bodyBold },
 });

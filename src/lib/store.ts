@@ -1,6 +1,6 @@
 // Turns Riot's raw storefront into what the screens render.
 import { Accessory, Catalog, lookupAccessory } from './catalog';
-import { CURRENCY, fetchStorefront, fetchWallet, json, Session } from './riot';
+import { CURRENCY, fetchPenalties, fetchStorefront, fetchWallet, json, Session } from './riot';
 
 export type Item = {
   skinId: string | null;
@@ -18,15 +18,78 @@ export type AccessoryOffer = Accessory & { id: string; price: number };
 
 export type Bundle = { id: string; name: string; image: string | null; price: number; remaining: number; items: string[] };
 
+export type Penalty = {
+  id: string;
+  kind: string;
+  queues: string[];
+  expiresAt: number | null;
+  reason: string | null;
+};
+
 export type Store = {
   fetchedAt: number;
   wallet: { vp: number; kc: number; rad: number } | null; // null if the wallet call failed
+  penalties: Penalty[];
   catalogMissing: boolean; // skin names/images unavailable (valorant-api.com down)
   daily: { remaining: number; items: Item[] };
   nightMarket: { remaining: number; items: Item[] } | null;
   accessories: { remaining: number; items: AccessoryOffer[] } | null;
   bundles: Bundle[];
 };
+
+const PENALTY_KINDS: [string, string][] = [
+  ['QueueRestrictionEffect', 'Queue ban'],
+  ['RiotRestrictionEffect', 'Account ban'],
+  ['GameBanEffect', 'Game ban'],
+  ['TextChatRestrictionEffect', 'Chat restriction'],
+  ['VoiceChatRestrictionEffect', 'Voice restriction'],
+  ['WarningEffect', 'Warning'],
+];
+
+const formatLabel = (raw: string) =>
+  raw
+    .toLowerCase()
+    .split('_')
+    .filter(Boolean)
+    .map((w, i) => (i === 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+
+function parseExpiry(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw < 1e12 ? raw * 1000 : raw;
+  if (typeof raw === 'string' && raw) {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function parsePenalties(raw: any): Penalty[] {
+  const now = Date.now();
+  const byKey = new Map<string, Penalty>();
+  for (const [i, p] of (raw?.Penalties ?? []).entries()) {
+    const expiresAt = parseExpiry(p?.Expiry);
+    if (expiresAt !== null && expiresAt <= now) continue;
+
+    const matched = PENALTY_KINDS.find(([key]) => p?.[key] != null);
+    const kind = matched?.[1] ?? (typeof p?.PenaltyType === 'string' ? formatLabel(p.PenaltyType) : 'Restriction');
+    const queues: string[] = Array.isArray(p?.QueueRestrictionEffect?.Queues)
+      ? p.QueueRestrictionEffect.Queues.map((q: unknown) => formatLabel(String(q)))
+      : [];
+    const reason = typeof p?.Reason === 'string' && p.Reason ? formatLabel(p.Reason) : null;
+
+    // Riot often returns separate penalty entries per queue/infraction with the same kind & expiry.
+    const key = `${kind}:${expiresAt !== null ? Math.round(expiresAt / 1000) : 'perm'}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      for (const q of queues) if (!existing.queues.includes(q)) existing.queues.push(q);
+      if (reason && existing.reason && !existing.reason.includes(reason)) existing.reason += `, ${reason}`;
+      else existing.reason ??= reason;
+    } else {
+      byKey.set(key, { id: String(p?.ID ?? `${kind}-${i}`), kind, queues, expiresAt, reason });
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+}
 
 /** Skin level ids currently on offer (daily + night market). Used by alerts too. */
 export function offeredLevelIds(raw: any): string[] {
@@ -35,9 +98,13 @@ export function offeredLevelIds(raw: any): string[] {
   return [...daily, ...night];
 }
 
-/** The storefront is required; the wallet and skin catalog are optional extras. */
+/** The storefront is required; the wallet, penalties and skin catalog are optional extras. */
 export async function loadStore(session: Session, catalog: Catalog | null): Promise<{ store: Store; raw: any }> {
-  const [raw, balances] = await Promise.all([fetchStorefront(session), fetchWallet(session).catch(() => null)]);
+  const [raw, balances, rawPenalties] = await Promise.all([
+    fetchStorefront(session),
+    fetchWallet(session).catch(() => null),
+    fetchPenalties(session).catch(() => null),
+  ]);
 
   const item = (levelId: string, price: number): Item => {
     const skin = catalog?.byLevel.get(levelId);
@@ -104,6 +171,7 @@ export async function loadStore(session: Session, catalog: Catalog | null): Prom
         kc: balances[CURRENCY.KC] ?? 0,
         rad: balances[CURRENCY.RAD] ?? 0,
       },
+      penalties: parsePenalties(rawPenalties),
       catalogMissing: !catalog,
       daily: { remaining: panel.SingleItemOffersRemainingDurationInSeconds, items: daily },
       nightMarket,

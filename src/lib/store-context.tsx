@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 
+import { getAccounts, getActivePuuid, removeStoredAccount, SavedAccount, setActivePuuid } from './accounts';
 import { markSeen, onSignedIn, onSignedOut } from './alerts';
 import { clearRiotSession, rememberLogin, silentAuth } from './auth';
 import { loadCatalog } from './catalog';
@@ -17,21 +18,32 @@ export type StoreState =
 type Ctx = {
   state: StoreState;
   riotId: string | null;
+  accounts: SavedAccount[];
+  activePuuid: string | null;
   refresh: () => void;
   refreshing: boolean;
   pullToRefresh: () => void;
   openLogin: () => void;
+  addAccount: () => Promise<void>;
+  switchAccount: (puuid: string) => void;
   closeLogin: () => void;
   onLogin: (t: Tokens) => void;
-  signOut: () => Promise<void>;
+  signOut: (puuid?: string) => Promise<void>;
 };
 
 const StoreContext = createContext<Ctx | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<StoreState>({ kind: 'loading', label: 'signing in…' });
+  const [accounts, setAccounts] = useState<SavedAccount[]>(() => getAccounts());
+  const [activePuuid, setActivePuuidState] = useState<string | null>(() => getActivePuuid());
   const [riotId, setRiotId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const syncAccounts = useCallback(() => {
+    setAccounts(getAccounts());
+    setActivePuuidState(getActivePuuid());
+  }, []);
 
   // quiet: keep the current screen up (pull-to-refresh shows its own spinner).
   const load = useCallback(async (tokens: Tokens, quiet = false) => {
@@ -41,7 +53,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const [session, catalog] = await Promise.all([openSession(tokens), loadCatalog().catch(() => null)]);
       setRiotId(session.riotId);
       const { store, raw } = await loadStore(session, catalog);
-      markSeen(raw);
+      markSeen(raw, session.puuid);
       setState({ kind: 'store', store });
     } catch (e) {
       setState({ kind: 'error', error: toAppError(e) });
@@ -49,8 +61,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const afterSilentAuth = useCallback(
-    (tokens: Tokens | null) => (tokens ? load(tokens) : setState({ kind: 'signedOut' })),
-    [load],
+    (tokens: Tokens | null) => {
+      syncAccounts();
+      if (tokens) load(tokens);
+      else setState({ kind: 'signedOut' });
+    },
+    [load, syncAccounts],
   );
   const onError = useCallback((e: unknown) => setState({ kind: 'error', error: toAppError(e) }), []);
 
@@ -80,29 +96,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const onLogin = useCallback(
     (tokens: Tokens) => {
       rememberLogin(tokens);
+      syncAccounts();
       onSignedIn();
       load(tokens);
     },
-    [load],
+    [load, syncAccounts],
   );
 
-  const signOut = useCallback(async () => {
+  const addAccount = useCallback(async () => {
+    // Clear the shared WebView cookie jar so Riot shows a fresh login form.
     await clearRiotSession();
-    onSignedOut();
-    setRiotId(null);
-    setState({ kind: 'signedOut' });
+    setState({ kind: 'login' });
   }, []);
+
+  const switchAccount = useCallback(
+    (puuid: string) => {
+      if (puuid === activePuuid && state.kind === 'store') return;
+      setActivePuuid(puuid);
+      syncAccounts();
+      const target = getAccounts().find(a => a.puuid === puuid);
+      setRiotId(target?.riotId ?? null);
+      setState({ kind: 'loading', label: 'switching account…' });
+      silentAuth(puuid).then(tokens => (tokens ? load(tokens) : setState({ kind: 'login' })), onError);
+    },
+    [activePuuid, load, onError, state.kind, syncAccounts],
+  );
+
+  const signOut = useCallback(
+    async (puuid?: string) => {
+      const target = puuid ?? activePuuid;
+      if (!target) {
+        await clearRiotSession();
+        onSignedOut();
+        setRiotId(null);
+        setState({ kind: 'signedOut' });
+        return;
+      }
+
+      const nextPuuid = removeStoredAccount(target);
+      onSignedOut(target);
+      syncAccounts();
+
+      if (nextPuuid) {
+        if (target === activePuuid) refresh();
+        return;
+      }
+
+      await clearRiotSession();
+      onSignedOut();
+      setRiotId(null);
+      setState({ kind: 'signedOut' });
+    },
+    [activePuuid, refresh, syncAccounts],
+  );
 
   return (
     <StoreContext.Provider
       value={{
         state,
         riotId,
+        accounts,
+        activePuuid,
         refresh,
         refreshing,
         pullToRefresh,
         openLogin: () => setState({ kind: 'login' }),
-        closeLogin: () => setState({ kind: 'signedOut' }),
+        addAccount,
+        switchAccount,
+        closeLogin: () => (accounts.length > 0 && activePuuid ? refresh() : setState({ kind: 'signedOut' })),
         onLogin,
         signOut,
       }}
