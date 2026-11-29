@@ -148,3 +148,7 @@ export async function fetchWallet(s: Session): Promise<Record<string, number>> {
   const w = await json(`${s.pd}/store/v1/wallet/${s.puuid}`, { headers: s.headers });
   return w.Balances ?? {};
 }
+
+export function fetchPenalties(s: Session): Promise<any> {
+  return json(`${s.pd}/restrictions/v3/penalties`, { headers: s.headers });
+}

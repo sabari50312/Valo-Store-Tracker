@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { AccessoryOffer, Bundle, Item, Store } from '@/lib/store';
+import { AccessoryOffer, Bundle, Item, Penalty, Store } from '@/lib/store';
 import { colors, fonts, KC_ICON, RAD_ICON, VP_ICON } from '@/lib/theme';
 import { useWishlist } from '@/lib/wishlist';
 
@@ -37,6 +37,9 @@ export function StoreView({ store, refreshing, onRefresh }: { store: Store; refr
 
       <View style={styles.body}>
         {store.catalogMissing && <Notice text={`Skin names and images couldn't load. ${WEB ? 'Tap refresh' : 'Pull down'} to try again.`} />}
+        {store.penalties.map(p => (
+          <PenaltyBanner key={p.id} penalty={p} />
+        ))}
         <SectionHeader title="Today's offers" />
         <View style={styles.grid}>
           {store.daily.items.map(it => (
@@ -265,6 +268,28 @@ function AccessoryCard({ item }: { item: AccessoryOffer }) {
   );
 }
 
+const penaltyTimer = (sec: number) => (sec >= 86400 ? short(sec) : clock(sec));
+
+function PenaltyBanner({ penalty }: { penalty: Penalty }) {
+  const details = [penalty.reason, penalty.queues.join(', ')].filter(Boolean).join(' · ');
+  return (
+    <View style={styles.penalty}>
+      <View style={styles.penaltyHeader}>
+        <View style={styles.penaltyTitleRow}>
+          <Ionicons name="ban-outline" size={16} color={colors.red} />
+          <Text style={styles.penaltyTitle}>{penalty.kind.toUpperCase()}</Text>
+        </View>
+        <View style={styles.penaltyTimerPill}>
+          <Text style={styles.penaltyTimer}>
+            {penalty.expiresAt !== null ? <Countdown deadline={penalty.expiresAt} format={penaltyTimer} /> : 'ACTIVE'}
+          </Text>
+        </View>
+      </View>
+      {details ? <Text style={styles.penaltyDetail}>{details}</Text> : null}
+    </View>
+  );
+}
+
 // Rarity colour at ~14% so the art sits on a faint tint of its tier.
 const tint = (tierColor: string | null) => (tierColor ?? colors.surfaceHigh) + '24';
 
@@ -341,4 +366,19 @@ const styles = StyleSheet.create({
   accessoryIcon: { width: 72, height: 72 },
   titleText: { fontFamily: fonts.display, color: colors.text, fontSize: 18, letterSpacing: 1, textAlign: 'center' },
   accessoryKind: { fontFamily: fonts.displayMedium, color: colors.muted, fontSize: 12, letterSpacing: 1.5 },
+
+  penalty: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.red,
+    padding: 14,
+    gap: 6,
+  },
+  penaltyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  penaltyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
+  penaltyTitle: { fontFamily: fonts.displayMedium, color: colors.text, fontSize: 16, letterSpacing: 1.2 },
+  penaltyTimerPill: { backgroundColor: colors.red + '1F', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  penaltyTimer: { fontFamily: fonts.bodyBold, color: colors.red, fontSize: 12, fontVariant: ['tabular-nums'] },
+  penaltyDetail: { fontFamily: fonts.body, color: colors.muted, fontSize: 12, lineHeight: 17 },
 });
